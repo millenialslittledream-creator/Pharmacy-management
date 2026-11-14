@@ -81,7 +81,7 @@ export async function getCustomerDetail(id: string) {
 
   const { data: invoices, error: invoicesError } = await supabase
     .from("invoices")
-    .select("id, invoice_no, created_at, payment_mode, status, grand_total")
+    .select("id, invoice_no, created_at, payment_mode, status, grand_total, kind")
     .eq("customer_id", id)
     .order("created_at", { ascending: false });
   if (invoicesError) throw invoicesError;

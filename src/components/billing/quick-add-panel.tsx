@@ -25,6 +25,7 @@ export type QuickPick = {
     default_sale_rate: number | null;
     unit: string | null;
     schedule_category: string | null;
+    tax_rate?: number | null;
   } | null;
 };
 
@@ -37,7 +38,12 @@ export function QuickAddPanel({
 }: {
   initialPicks: QuickPick[];
   canEdit: boolean;
-  onQuickAdd: (medicine: { id: string; name: string; schedule_category: string | null }) => void;
+  onQuickAdd: (medicine: {
+    id: string;
+    name: string;
+    schedule_category: string | null;
+    tax_rate?: number | null;
+  }) => void;
 }) {
   const [picks, setPicks] = useState(initialPicks);
   const [editOpen, setEditOpen] = useState(false);

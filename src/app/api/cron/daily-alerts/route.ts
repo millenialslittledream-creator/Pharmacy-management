@@ -118,6 +118,10 @@ export async function GET(request: Request) {
       .lte("payment_due_at", nowIso);
     if (overdueError) throw overdueError;
 
+    // One reminder per customer: a checkout with a medicine bill and an other
+    // bill that are both overdue must not send two messages.
+    const reminders = new Map<string, { total: number; invoiceNos: string[] }>();
+
     for (const inv of overdueInvoices ?? []) {
       if (existingKeys.has(`payment_overdue::${inv.id}`)) continue;
       const pending = inv.grand_total - inv.amount_paid;
@@ -132,13 +136,21 @@ export async function GET(request: Request) {
       });
 
       if (org.whatsapp_enabled && customer?.phone) {
-        await sendWhatsAppMessage(
-          org.id,
-          customer.phone,
-          `${org.name}: This is a reminder that ₹${pending.toFixed(2)} is pending on your bill ${inv.invoice_no}. Please clear it at your earliest convenience. Thank you!`,
-        );
-        whatsappAlertsSent += 1;
+        const entry = reminders.get(customer.phone) ?? { total: 0, invoiceNos: [] };
+        entry.total += pending;
+        entry.invoiceNos.push(inv.invoice_no);
+        reminders.set(customer.phone, entry);
       }
+    }
+
+    for (const [phone, { total, invoiceNos }] of reminders) {
+      const which = invoiceNos.length === 1 ? `your bill ${invoiceNos[0]}` : `your bills ${invoiceNos.join(", ")}`;
+      await sendWhatsAppMessage(
+        org.id,
+        phone,
+        `${org.name}: This is a reminder that ₹${total.toFixed(2)} is pending on ${which}. Please clear it at your earliest convenience. Thank you!`,
+      );
+      whatsappAlertsSent += 1;
     }
 
     if (rows.length > 0) {

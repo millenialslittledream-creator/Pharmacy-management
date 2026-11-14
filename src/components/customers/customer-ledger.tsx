@@ -16,6 +16,7 @@ type LedgerInvoice = {
   payment_mode: string;
   status: string;
   grand_total: number;
+  kind?: string;
 };
 type LedgerPayment = { id: string; amount: number; method: string; created_at: string };
 
@@ -31,7 +32,7 @@ export function CustomerLedger({
       .filter((inv) => inv.payment_mode === "credit" && inv.status !== "returned")
       .map((inv) => ({
         date: inv.created_at,
-        label: `Invoice ${inv.invoice_no}`,
+        label: `Invoice ${inv.invoice_no}${inv.kind === "other" ? " (other charges)" : ""}`,
         debit: inv.grand_total,
         credit: 0,
       })),

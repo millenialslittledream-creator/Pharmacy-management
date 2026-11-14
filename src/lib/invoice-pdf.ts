@@ -26,6 +26,7 @@ type InvoiceData = {
   cgst_total: number;
   sgst_total: number;
   charges_total?: number;
+  kind?: string;
   is_free?: boolean;
 };
 
@@ -56,6 +57,7 @@ export async function generateInvoicePdf(
   });
 
   const hasTax = invoice.cgst_total > 0 || invoice.sgst_total > 0;
+  const isOther = invoice.kind === "other";
 
   // Top accent bar
   doc.rect(LEFT, doc.y, RIGHT - LEFT, 3).fill(BRAND);
@@ -89,7 +91,11 @@ export async function generateInvoicePdf(
   if (org.gstin) doc.text(`GSTIN: ${org.gstin}`, LEFT);
 
   doc.moveDown(0.6);
-  doc.fillColor("#111").font("Helvetica-Bold").fontSize(10).text(invoice.invoice_no, LEFT);
+  doc
+    .fillColor("#111")
+    .font("Helvetica-Bold")
+    .fontSize(10)
+    .text(isOther ? `${invoice.invoice_no}  ·  OTHER CHARGES` : invoice.invoice_no, LEFT);
   doc.fillColor(GRAY).font("Helvetica").fontSize(9).text(new Date(invoice.created_at).toLocaleString(), LEFT);
   if (customer) {
     doc.text(`Billed to: ${customer.name}${customer.phone ? ` (${customer.phone})` : ""}`, LEFT);
@@ -104,24 +110,26 @@ export async function generateInvoicePdf(
   const colW = { sno: 16, name: 108, hsn: 30, expiry: 44, qty: 24, rate: 38, disc: 30, taxable: 40, tax: 50, total: 50 };
 
   const tableTop = doc.y;
-  doc.fillColor(GRAY).font("Helvetica-Bold").fontSize(7.5);
-  doc.text("#", col.sno, tableTop, { width: colW.sno });
-  doc.text("MEDICINE", col.name, tableTop);
-  doc.text("HSN", col.hsn, tableTop, { width: colW.hsn });
-  doc.text("EXPIRY", col.expiry, tableTop, { width: colW.expiry });
-  doc.text("QTY", col.qty, tableTop, { width: colW.qty, align: "right" });
-  doc.text("RATE", col.rate, tableTop, { width: colW.rate, align: "right" });
-  doc.text("DISC%", col.disc, tableTop, { width: colW.disc, align: "right" });
-  doc.text("TAXABLE", col.taxable, tableTop, { width: colW.taxable, align: "right" });
-  if (hasTax) doc.text("TAX", col.tax, tableTop, { width: colW.tax, align: "right" });
-  doc.text("TOTAL", col.total, tableTop, { width: colW.total, align: "right" });
+  if (!isOther) {
+    doc.fillColor(GRAY).font("Helvetica-Bold").fontSize(7.5);
+    doc.text("#", col.sno, tableTop, { width: colW.sno });
+    doc.text("MEDICINE", col.name, tableTop);
+    doc.text("HSN", col.hsn, tableTop, { width: colW.hsn });
+    doc.text("EXPIRY", col.expiry, tableTop, { width: colW.expiry });
+    doc.text("QTY", col.qty, tableTop, { width: colW.qty, align: "right" });
+    doc.text("RATE", col.rate, tableTop, { width: colW.rate, align: "right" });
+    doc.text("DISC%", col.disc, tableTop, { width: colW.disc, align: "right" });
+    doc.text("TAXABLE", col.taxable, tableTop, { width: colW.taxable, align: "right" });
+    if (hasTax) doc.text("TAX", col.tax, tableTop, { width: colW.tax, align: "right" });
+    doc.text("TOTAL", col.total, tableTop, { width: colW.total, align: "right" });
 
-  doc
-    .moveTo(LEFT, tableTop + 14)
-    .lineTo(RIGHT, tableTop + 14)
-    .strokeColor(LIGHT_RULE)
-    .lineWidth(1)
-    .stroke();
+    doc
+      .moveTo(LEFT, tableTop + 14)
+      .lineTo(RIGHT, tableTop + 14)
+      .strokeColor(LIGHT_RULE)
+      .lineWidth(1)
+      .stroke();
+  }
 
   let y = tableTop + 20;
   items.forEach((item, index) => {
@@ -176,13 +184,15 @@ export async function generateInvoicePdf(
     doc.text(value, 470, y, { width: 85, align: "right" });
     y += bold ? 18 : 15;
   };
-  totalsLine("Taxable value", invoice.taxable_value.toFixed(2));
-  if (hasTax) {
-    totalsLine("CGST", invoice.cgst_total.toFixed(2));
-    totalsLine("SGST", invoice.sgst_total.toFixed(2));
+  if (!isOther) {
+    totalsLine("Taxable value", invoice.taxable_value.toFixed(2));
+    if (hasTax) {
+      totalsLine("CGST", invoice.cgst_total.toFixed(2));
+      totalsLine("SGST", invoice.sgst_total.toFixed(2));
+    }
+    totalsLine("Discount", `-${invoice.discount_total.toFixed(2)}`);
   }
-  totalsLine("Discount", `-${invoice.discount_total.toFixed(2)}`);
-  if (charges.length > 0) {
+  if (!isOther && charges.length > 0) {
     totalsLine("Consumables / other", `+${charges.reduce((s, c) => s + c.amount, 0).toFixed(2)}`);
   }
   doc.moveTo(360, y).lineTo(RIGHT, y).strokeColor(LIGHT_RULE).lineWidth(1).stroke();

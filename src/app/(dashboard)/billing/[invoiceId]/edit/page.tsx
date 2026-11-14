@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getInvoiceForEdit } from "@/lib/actions/billing";
 import { Button } from "@/components/ui/button";
 import { EditInvoiceForm } from "@/components/billing/edit-invoice-form";
+import { EditOtherInvoiceForm } from "@/components/billing/edit-other-invoice-form";
 
 export default async function EditInvoicePage({
   params,
@@ -18,7 +19,13 @@ export default async function EditInvoicePage({
     notFound();
   }
 
-  const { invoice, items, charges } = detail;
+  const { invoice, items, charges, siblings } = detail;
+
+  // Editing the other bill of a checkout opens the full checkout editor.
+  if (invoice.kind === "other") {
+    const medicineBill = siblings.find((b) => b.kind === "medicine");
+    if (medicineBill) redirect(`/billing/${medicineBill.id}/edit`);
+  }
 
   const initialItems = items.map((item) => {
     const batch = item.medicine_batches as unknown as {
@@ -32,24 +39,33 @@ export default async function EditInvoicePage({
       qty: item.qty,
       unitRate: item.unit_rate,
       discountPct: item.discount_pct,
+      taxRate: item.tax_rate,
     };
   });
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-semibold tracking-tight">Edit invoice {invoice.invoice_no}</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Edit {invoice.kind === "other" ? "other-charges bill" : "invoice"} {invoice.invoice_no}</h1>
         <Button asChild variant="outline">
           <Link href={`/billing/${invoiceId}`}>Cancel</Link>
         </Button>
       </div>
-      <EditInvoiceForm
-        invoiceId={invoiceId}
-        isFree={invoice.is_free}
-        initialDiscountTotal={invoice.discount_total}
-        initialItems={initialItems}
-        initialCharges={charges.map((c) => ({ name: c.name, amount: String(c.amount) }))}
-      />
+      {invoice.kind === "other" ? (
+        <EditOtherInvoiceForm
+          invoiceId={invoiceId}
+          amountPaid={invoice.amount_paid}
+          initialCharges={charges.map((c) => ({ name: c.name, amount: String(c.amount) }))}
+        />
+      ) : (
+        <EditInvoiceForm
+          invoiceId={invoiceId}
+          isFree={invoice.is_free}
+          initialDiscountTotal={invoice.discount_total}
+          initialItems={initialItems}
+          initialCharges={charges.map((c) => ({ name: c.name, amount: String(c.amount) }))}
+        />
+      )}
     </div>
   );
 }

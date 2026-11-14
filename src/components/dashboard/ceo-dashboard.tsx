@@ -33,6 +33,8 @@ import {
   getProfitByDay,
   getProfitByHour,
   getRevenueByDay,
+  getOtherIncomeTop,
+  getOtherSummary,
   getRevenueByHour,
   getTopSellingMedicines,
 } from "@/lib/actions/dashboard";
@@ -40,17 +42,25 @@ import {
 type Alerts = { low_stock_count: number; expiring_soon_count: number; outstanding_total: number };
 type RevenueRow = { bucket: string; total: number; order_count: number };
 type TopMedicine = { medicine_id: string; name: string; qty_sold: number; revenue: number };
+type OtherSummary = { other_total: number; other_count: number; other_pending: number; other_returns: number };
+type OtherTop = { name: string; times: number; total: number };
+type OtherData = { summary: OtherSummary | null; top: OtherTop[] };
+type Receivables = { medicine_pending: number; other_pending: number } | null;
 
 export function CeoDashboard({
   alerts,
   initialRevenue,
   initialProfit,
   initialTopMedicines,
+  initialOther,
+  receivables,
 }: {
   alerts: Alerts | null;
   initialRevenue: RevenueRow[];
   initialProfit: number;
   initialTopMedicines: TopMedicine[];
+  initialOther: OtherData;
+  receivables: Receivables;
 }) {
   const [preset, setPreset] = useState<DateRangePreset>("month");
   const [customFrom, setCustomFrom] = useState("");
@@ -59,6 +69,7 @@ export function CeoDashboard({
   const [profit, setProfit] = useState(initialProfit);
   const [granularity, setGranularity] = useState<"day" | "hour">("day");
   const [topMedicines, setTopMedicines] = useState<TopMedicine[]>(initialTopMedicines);
+  const [other, setOther] = useState<OtherData>(initialOther);
   const [isPending, startTransition] = useTransition();
   const isFirstRender = useRef(true);
 
@@ -70,11 +81,14 @@ export function CeoDashboard({
     const { from, to } = presetToRange(preset, customFrom, customTo);
     const singleDay = isSingleDayRange(preset, customFrom, customTo);
     startTransition(async () => {
-      const [rev, prof, top] = await Promise.all([
+      const [rev, prof, top, otherSummary, otherTop] = await Promise.all([
         singleDay ? getRevenueByHour(from, to) : getRevenueByDay(from, to),
         singleDay ? getProfitByHour(from, to) : getProfitByDay(from, to),
         getTopSellingMedicines(from, to, 10),
+        getOtherSummary(from, to),
+        getOtherIncomeTop(from, to, 10),
       ]);
+      setOther({ summary: otherSummary ?? null, top: otherTop });
       setGranularity(singleDay ? "hour" : "day");
       setRevenue(rev.map((r) => ({ bucket: "hour" in r ? r.hour : r.day, total: r.total, order_count: r.order_count })));
       setProfit(prof.reduce((s, p) => s + p.profit, 0));
@@ -103,11 +117,11 @@ export function CeoDashboard({
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         <Card>
           <CardHeader className="pb-1">
             <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
-              Revenue (range)
+              Medicine revenue (range)
             </CardTitle>
           </CardHeader>
           <CardContent className="text-3xl font-semibold tracking-tight">
@@ -117,7 +131,20 @@ export function CeoDashboard({
         <Card>
           <CardHeader className="pb-1">
             <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
-              Profit (range)
+              Other income (range)
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-3xl font-semibold tracking-tight">{(other.summary?.other_total ?? 0).toFixed(2)}</p>
+            <p className="text-xs text-muted-foreground">
+              {other.summary?.other_count ?? 0} bill(s) · kept separate from medicines
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1">
+            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
+              Medicine profit (range)
             </CardTitle>
           </CardHeader>
           <CardContent className="text-3xl font-semibold tracking-tight">{profit.toFixed(2)}</CardContent>
@@ -125,7 +152,7 @@ export function CeoDashboard({
         <Card>
           <CardHeader className="pb-1">
             <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
-              Orders (range)
+              Medicine orders (range)
             </CardTitle>
           </CardHeader>
           <CardContent className="text-3xl font-semibold tracking-tight">
@@ -231,6 +258,39 @@ export function CeoDashboard({
           </CardContent>
         </Card>
 
+        <Card>
+          <CardHeader>
+            <CardTitle>Other income — what was billed</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="text-right">Times</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {other.top.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={3} className="text-center text-muted-foreground">
+                      No other charges in this range.
+                    </TableCell>
+                  </TableRow>
+                )}
+                {other.top.map((o) => (
+                  <TableRow key={o.name}>
+                    <TableCell>{o.name}</TableCell>
+                    <TableCell className="text-right">{o.times}</TableCell>
+                    <TableCell className="text-right">{o.total.toFixed(2)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+
         <Link href="/billing?pending=1" className="block transition-opacity hover:opacity-80">
           <Card>
             <CardHeader>
@@ -239,6 +299,18 @@ export function CeoDashboard({
             <CardContent>
               <p className="text-sm text-muted-foreground">Total outstanding customer balance</p>
               <p className="text-3xl font-semibold tracking-tight">{alerts?.outstanding_total.toFixed(2) ?? "—"}</p>
+              {receivables && (
+                <div className="mt-2 space-y-0.5 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Medicine bills</span>
+                    <span>{receivables.medicine_pending.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">Other bills</span>
+                    <span>{receivables.other_pending.toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
               <p className="mt-1 text-xs text-muted-foreground">Click to see who owes what</p>
             </CardContent>
           </Card>

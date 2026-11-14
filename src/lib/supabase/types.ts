@@ -205,6 +205,7 @@ export type Database = {
           amount_paid: number
           cgst_total: number
           charges_total: number
+          checkout_id: string | null
           created_at: string
           created_by: string | null
           customer_id: string | null
@@ -215,6 +216,7 @@ export type Database = {
           id: string
           invoice_no: string
           is_free: boolean
+          kind: string
           is_pending: boolean
           org_id: string
           parent_invoice_id: string | null
@@ -228,6 +230,7 @@ export type Database = {
           amount_paid?: number
           cgst_total?: number
           charges_total?: number
+          checkout_id?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -238,6 +241,7 @@ export type Database = {
           id?: string
           invoice_no: string
           is_free?: boolean
+          kind?: string
           org_id: string
           parent_invoice_id?: string | null
           payment_due_at?: string | null
@@ -250,6 +254,7 @@ export type Database = {
           amount_paid?: number
           cgst_total?: number
           charges_total?: number
+          checkout_id?: string | null
           created_at?: string
           created_by?: string | null
           customer_id?: string | null
@@ -260,6 +265,7 @@ export type Database = {
           id?: string
           invoice_no?: string
           is_free?: boolean
+          kind?: string
           org_id?: string
           parent_invoice_id?: string | null
           payment_due_at?: string | null
@@ -882,6 +888,43 @@ export type Database = {
         }
         Returns: { id: string; token: string }[]
       }
+      create_checkout: {
+        Args: {
+          p_amount_paid?: number
+          p_charges?: Json
+          p_customer_id: string | null
+          p_discount_total: number
+          p_invoice_no: string
+          p_is_free?: boolean
+          p_items: Json
+          p_org_id: string
+          p_payment_due_at?: string
+          p_payment_mode: Database["public"]["Enums"]["payment_mode"]
+        }
+        Returns: string
+      }
+      edit_checkout: {
+        Args: { p_charges?: Json; p_discount_total: number; p_invoice_id: string; p_items: Json }
+        Returns: undefined
+      }
+      edit_other_invoice: { Args: { p_charges: Json; p_invoice_id: string }; Returns: undefined }
+      other_summary: {
+        Args: { p_from: string; p_to: string }
+        Returns: {
+          other_count: number
+          other_pending: number
+          other_returns: number
+          other_total: number
+        }[]
+      }
+      other_income_top: {
+        Args: { p_from: string; p_limit?: number; p_to: string }
+        Returns: { name: string; times: number; total: number }[]
+      }
+      receivables_split: {
+        Args: Record<PropertyKey, never>
+        Returns: { medicine_pending: number; other_pending: number }[]
+      }
       create_invoice: {
         Args: {
           p_amount_paid?: number
@@ -963,6 +1006,7 @@ export type Database = {
           full_name: string
           member_id: string
           order_count: number
+          other_total: number
           pending_amount: number
           returns_count: number
           role: Database["public"]["Enums"]["user_role"]

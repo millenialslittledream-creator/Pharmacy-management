@@ -45,8 +45,10 @@ export function RecordPaymentDialog({
       toast.error("Enter an amount greater than 0");
       return;
     }
-    if (value > pendingAmount) {
-      toast.error(`Amount can't exceed the pending ₹${pendingAmount.toFixed(2)}`);
+    // work in whole paise: 90 - 74.4 is 15.599999999999994 in floating point
+    const pending = Math.round(pendingAmount * 100) / 100;
+    if (Math.round(value * 100) / 100 > pending) {
+      toast.error(`Amount can't exceed the pending ₹${pending.toFixed(2)}`);
       return;
     }
     startTransition(async () => {

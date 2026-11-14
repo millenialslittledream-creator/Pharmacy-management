@@ -24,6 +24,7 @@ export type MedicineOption = {
   default_sale_rate: number | null;
   barcode: string | null;
   schedule_category: string | null;
+  tax_rate?: number | null;
 };
 
 export function MedicineCombobox({

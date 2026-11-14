@@ -20,6 +20,7 @@ import {
   type DateRangePreset,
 } from "@/lib/date-ranges";
 import {
+  getOtherSummary,
   getRevenueByDay,
   getRevenueByHour,
   getSalesByMember,
@@ -46,6 +47,7 @@ type Summary = {
   credit_total: number;
 };
 type RevenueRow = { bucket: string; total: number; order_count: number };
+type OtherSummary = { other_total: number; other_count: number; other_pending: number; other_returns: number };
 type MemberRow = {
   member_id: string;
   full_name: string;
@@ -55,6 +57,7 @@ type MemberRow = {
   avg_bill_value: number;
   returns_count: number;
   pending_amount: number;
+  other_total: number;
 };
 
 export function SalesDashboard({
@@ -62,12 +65,14 @@ export function SalesDashboard({
   initialRevenue,
   initialGranularity,
   initialMembers,
+  initialOther,
   isCeo,
 }: {
   initialSummary: Summary | null;
   initialRevenue: RevenueRow[];
   initialGranularity: "day" | "hour";
   initialMembers: MemberRow[];
+  initialOther: OtherSummary | null;
   isCeo: boolean;
 }) {
   const [preset, setPreset] = useState<DateRangePreset>("today");
@@ -77,6 +82,7 @@ export function SalesDashboard({
   const [revenue, setRevenue] = useState<RevenueRow[]>(initialRevenue);
   const [granularity, setGranularity] = useState<"day" | "hour">(initialGranularity);
   const [members, setMembers] = useState<MemberRow[]>(initialMembers);
+  const [other, setOther] = useState<OtherSummary | null>(initialOther);
   const [isPending, startTransition] = useTransition();
   const isFirstRender = useRef(true);
 
@@ -88,12 +94,14 @@ export function SalesDashboard({
     const { from, to } = presetToRange(preset, customFrom, customTo);
     const singleDay = isSingleDayRange(preset, customFrom, customTo);
     startTransition(async () => {
-      const [s, rev, m] = await Promise.all([
+      const [s, rev, m, o] = await Promise.all([
         getSalesSummary(from, to),
         singleDay ? getRevenueByHour(from, to) : getRevenueByDay(from, to),
         getSalesByMember(from, to),
+        getOtherSummary(from, to),
       ]);
       setSummary(s ?? null);
+      setOther(o ?? null);
       setMembers(m);
       setGranularity(singleDay ? "hour" : "day");
       setRevenue(rev.map((r) => ({ bucket: "hour" in r ? r.hour : r.day, total: r.total, order_count: r.order_count })));
@@ -123,10 +131,12 @@ export function SalesDashboard({
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <Card>
           <CardHeader className="pb-1">
-            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">Sales</CardTitle>
+            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
+              Medicine sales
+            </CardTitle>
           </CardHeader>
           <CardContent className="text-3xl font-semibold tracking-tight">
             {(summary?.total_revenue ?? 0).toFixed(2)}
@@ -134,9 +144,22 @@ export function SalesDashboard({
         </Card>
         <Card>
           <CardHeader className="pb-1">
-            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">Bills</CardTitle>
+            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
+              Medicine bills
+            </CardTitle>
           </CardHeader>
           <CardContent className="text-3xl font-semibold tracking-tight">{summary?.order_count ?? 0}</CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-1">
+            <CardTitle className="text-[11px] tracking-[0.1em] text-muted-foreground uppercase">
+              Other income
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-3xl font-semibold tracking-tight">{(other?.other_total ?? 0).toFixed(2)}</p>
+            <p className="text-xs text-muted-foreground">{other?.other_count ?? 0} bill(s), not in sales</p>
+          </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-1">
@@ -225,7 +248,8 @@ export function SalesDashboard({
                   <TableHead>Name</TableHead>
                   <TableHead>Role</TableHead>
                   <TableHead className="text-right">Bills</TableHead>
-                  <TableHead className="text-right">Sales</TableHead>
+                  <TableHead className="text-right">Medicine sales</TableHead>
+                  <TableHead className="text-right">Other</TableHead>
                   <TableHead className="text-right">Avg bill</TableHead>
                   <TableHead className="text-right">Returns</TableHead>
                   <TableHead className="text-right">Pending</TableHead>
@@ -242,6 +266,7 @@ export function SalesDashboard({
                     </TableCell>
                     <TableCell className="text-right">{m.order_count}</TableCell>
                     <TableCell className="text-right">{m.total_revenue.toFixed(2)}</TableCell>
+                    <TableCell className="text-right">{m.other_total.toFixed(2)}</TableCell>
                     <TableCell className="text-right">{m.avg_bill_value.toFixed(2)}</TableCell>
                     <TableCell className="text-right">{m.returns_count}</TableCell>
                     <TableCell className="text-right">{m.pending_amount.toFixed(2)}</TableCell>

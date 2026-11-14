@@ -56,6 +56,7 @@ type CartLine = {
   qty: number;
   unitRate: number;
   discountPct: number;
+  taxRate: number;
   prescribingDoctor: string;
   prescriptionRef: string;
 };
@@ -120,6 +121,7 @@ export function PosForm({
         qty,
         unitRate: batch.sale_rate,
         discountPct: 0,
+        taxRate: stagedMedicine.tax_rate ?? 0,
         prescribingDoctor: "",
         prescriptionRef: "",
       },
@@ -130,7 +132,12 @@ export function PosForm({
     setStagedQty("1");
   }
 
-  async function handleQuickAdd(medicine: { id: string; name: string; schedule_category: string | null }) {
+  async function handleQuickAdd(medicine: {
+    id: string;
+    name: string;
+    schedule_category: string | null;
+    tax_rate?: number | null;
+  }) {
     const available = await listAvailableBatches(medicine.id);
     const batch = available[0];
     if (!batch) {
@@ -150,6 +157,7 @@ export function PosForm({
         qty: 1,
         unitRate: batch.sale_rate,
         discountPct: 0,
+        taxRate: medicine.tax_rate ?? 0,
         prescribingDoctor: "",
         prescriptionRef: "",
       },
@@ -169,11 +177,18 @@ export function PosForm({
     (sum, line) => sum + line.qty * line.unitRate * (1 - line.discountPct / 100),
     0,
   );
+  // GST is added per line on the server, so it has to be in the total here too;
+  // otherwise "paid in full" would be recorded a little short.
+  const taxTotal = cart.reduce(
+    (sum, line) => sum + line.qty * line.unitRate * (1 - line.discountPct / 100) * (line.taxRate / 100),
+    0,
+  );
   const discount = Number(billDiscount) || 0;
   const chargesTotal = chargesSum(chargeRows);
-  const grandTotal = Math.max(0, subtotal - discount) + chargesTotal;
-  const amountPaid = amountPaidOverride.trim() === "" ? grandTotal : Math.max(0, Number(amountPaidOverride) || 0);
-  const pendingAmount = Math.max(0, grandTotal - amountPaid);
+  const grandTotal = Math.round((Math.max(0, subtotal + taxTotal - discount) + chargesTotal) * 100) / 100;
+  const amountPaid =
+    amountPaidOverride.trim() === "" ? grandTotal : Math.round(Math.max(0, Number(amountPaidOverride) || 0) * 100) / 100;
+  const pendingAmount = Math.max(0, Math.round((grandTotal - amountPaid) * 100) / 100);
 
   function handleSubmit(isFree = false) {
     const { charges, error: chargesError } = parseCharges(chargeRows);
@@ -213,10 +228,17 @@ export function PosForm({
           items,
           charges: isFree ? undefined : charges,
           isFree,
-          amountPaid: isFree ? undefined : amountPaid,
+          // blank = paid in full: let the server use its own (exact) total
+          amountPaid: isFree || amountPaidOverride.trim() === "" ? undefined : amountPaid,
           paymentDueAt: !isFree && pendingAmount > 0 && paymentDueAt ? new Date(paymentDueAt).toISOString() : undefined,
         }));
-        toast.success(isFree ? "Free invoice created" : "Invoice created");
+        toast.success(
+          isFree
+            ? "Free invoice created"
+            : cart.length > 0 && charges.length > 0
+              ? "Two bills created: medicines and other charges"
+              : "Invoice created",
+        );
         router.push(`/billing/${invoiceId}`);
       } catch (err) {
         toast.error(errorMessage(err, "Failed to create invoice"));
@@ -437,6 +459,12 @@ export function PosForm({
               <span>Subtotal</span>
               <span>{subtotal.toFixed(2)}</span>
             </div>
+            {taxTotal > 0 && (
+              <div className="flex justify-between">
+                <span>GST</span>
+                <span>+{taxTotal.toFixed(2)}</span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span>Discount</span>
               <span>-{discount.toFixed(2)}</span>

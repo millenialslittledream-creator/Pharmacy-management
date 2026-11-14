@@ -26,7 +26,7 @@ export async function searchMedicines(query: string) {
 
   const { data, error } = await supabase
     .from("medicines")
-    .select("id, name, generic_name, manufacturer, unit, default_sale_rate, barcode, schedule_category")
+    .select("id, name, generic_name, manufacturer, unit, default_sale_rate, barcode, schedule_category, tax_rate")
     .eq("org_id", orgId)
     .is("archived_at", null)
     .or(`name.ilike.%${term}%,generic_name.ilike.%${term}%,barcode.ilike.%${term}%`)
@@ -41,7 +41,7 @@ export async function findMedicineByBarcode(barcode: string) {
   const { supabase, orgId } = await requireOrgId();
   const { data, error } = await supabase
     .from("medicines")
-    .select("id, name, generic_name, manufacturer, unit, default_sale_rate, barcode, schedule_category")
+    .select("id, name, generic_name, manufacturer, unit, default_sale_rate, barcode, schedule_category, tax_rate")
     .eq("org_id", orgId)
     .is("archived_at", null)
     .eq("barcode", barcode)

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,11 +42,146 @@ type Invoice = {
   edited_at: string | null;
   amount_paid: number;
   is_pending: boolean;
+  kind: "medicine" | "other";
+  checkout_id: string | null;
   customers: { name: string } | null;
   biller: { full_name: string } | null;
 };
 
 const ALL = "__all__";
+
+type Group = { key: string; bills: Invoice[] };
+
+function StatusBadges({ inv }: { inv: Invoice }) {
+  return (
+    <>
+      <Badge variant={inv.status === "returned" ? "destructive" : "secondary"}>{inv.status}</Badge>
+      {inv.is_free && <Badge variant="outline">Free</Badge>}
+      {inv.edited_at && <Badge variant="outline">Edited</Badge>}
+      {inv.is_pending && <Badge variant="destructive">Pending</Badge>}
+    </>
+  );
+}
+
+function BillRow({
+  inv,
+  canEdit,
+  onReturn,
+  sub = false,
+}: {
+  inv: Invoice;
+  canEdit: boolean;
+  onReturn: (id: string) => void;
+  sub?: boolean;
+}) {
+  return (
+    <TableRow className={sub ? "bg-muted/30" : undefined}>
+      <TableCell className={sub ? "pl-10 font-medium" : "font-medium"}>
+        <Link href={`/billing/${inv.id}`} className="hover:underline">
+          {inv.invoice_no}
+        </Link>
+        {(sub || inv.kind === "other") && (
+          <Badge variant="outline" className="ml-2">
+            {inv.kind === "other" ? "Other" : "Medicines"}
+          </Badge>
+        )}
+      </TableCell>
+      <TableCell>{new Date(inv.created_at).toLocaleString()}</TableCell>
+      <TableCell>{inv.customers?.name ?? "Walk-in"}</TableCell>
+      <TableCell className="text-muted-foreground">{inv.biller?.full_name ?? "—"}</TableCell>
+      <TableCell className="capitalize">{inv.payment_mode}</TableCell>
+      <TableCell className="flex flex-wrap gap-1">
+        <StatusBadges inv={inv} />
+      </TableCell>
+      <TableCell className="text-right">
+        {inv.grand_total.toFixed(2)}
+        {inv.is_pending && (
+          <div className="text-xs text-destructive">{(inv.grand_total - inv.amount_paid).toFixed(2)} pending</div>
+        )}
+      </TableCell>
+      <TableCell className="flex justify-end gap-2">
+        <Button asChild variant="outline" size="sm">
+          <Link href={`/billing/${inv.id}`}>View</Link>
+        </Button>
+        {canEdit && inv.status === "paid" && !(sub && inv.kind === "other") && (
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/billing/${inv.id}/edit`}>Edit</Link>
+          </Button>
+        )}
+        {inv.status === "paid" && (
+          <Button variant="outline" size="sm" onClick={() => onReturn(inv.id)}>
+            Return
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+// One bar for a checkout that produced two bills (medicines + other charges);
+// opening it shows the two sub-bills.
+function CheckoutRows({
+  group,
+  expanded,
+  onToggle,
+  canEdit,
+  onReturn,
+}: {
+  group: Group;
+  expanded: boolean;
+  onToggle: () => void;
+  canEdit: boolean;
+  onReturn: (id: string) => void;
+}) {
+  const { bills } = group;
+  const lead = bills.find((b) => b.kind === "medicine") ?? bills[0];
+  const total = bills.reduce((sum, b) => sum + b.grand_total, 0);
+  const pending = bills.reduce((sum, b) => sum + (b.is_pending ? b.grand_total - b.amount_paid : 0), 0);
+  const allReturned = bills.every((b) => b.status === "returned");
+
+  return (
+    <Fragment>
+      <TableRow className="cursor-pointer" onClick={onToggle} aria-expanded={expanded}>
+        <TableCell className="font-medium">
+          <span className="inline-flex items-center gap-1.5">
+            {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+            {lead.invoice_no}
+            <Badge variant="outline">{bills.length} bills</Badge>
+          </span>
+        </TableCell>
+        <TableCell>{new Date(lead.created_at).toLocaleString()}</TableCell>
+        <TableCell>{lead.customers?.name ?? "Walk-in"}</TableCell>
+        <TableCell className="text-muted-foreground">{lead.biller?.full_name ?? "—"}</TableCell>
+        <TableCell className="capitalize">{lead.payment_mode}</TableCell>
+        <TableCell className="flex flex-wrap gap-1">
+          <Badge variant={allReturned ? "destructive" : "secondary"}>{allReturned ? "returned" : "paid"}</Badge>
+          {pending > 0 && <Badge variant="destructive">Pending</Badge>}
+        </TableCell>
+        <TableCell className="text-right">
+          {total.toFixed(2)}
+          {pending > 0 && <div className="text-xs text-destructive">{pending.toFixed(2)} pending</div>}
+        </TableCell>
+        <TableCell className="flex justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/billing/${lead.id}`}>View</Link>
+          </Button>
+          {canEdit && lead.status === "paid" && (
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/billing/${lead.id}/edit`}>Edit</Link>
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={onToggle}>
+            {expanded ? "Hide bills" : "Show bills"}
+          </Button>
+        </TableCell>
+      </TableRow>
+      {expanded &&
+        bills.map((bill) => (
+          <BillRow key={bill.id} inv={bill} canEdit={canEdit} onReturn={onReturn} sub />
+        ))}
+    </Fragment>
+  );
+}
 
 export function InvoiceList({
   canEdit,
@@ -61,6 +197,38 @@ export function InvoiceList({
   const [page, setPage] = useState(1);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [count, setCount] = useState(0);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
+  // Bills made in one checkout (medicines + other charges) are shown as one bar.
+  const groups = useMemo<Group[]>(() => {
+    const out: Group[] = [];
+    const byCheckout = new Map<string, Group>();
+    for (const inv of invoices) {
+      if (!inv.checkout_id) {
+        out.push({ key: inv.id, bills: [inv] });
+        continue;
+      }
+      const existing = byCheckout.get(inv.checkout_id);
+      if (existing) {
+        existing.bills.push(inv);
+      } else {
+        const created = { key: inv.checkout_id, bills: [inv] };
+        byCheckout.set(inv.checkout_id, created);
+        out.push(created);
+      }
+    }
+    out.forEach((g) => g.bills.sort((a, b) => a.kind.localeCompare(b.kind)));
+    return out;
+  }, [invoices]);
+
+  function toggle(key: string) {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
   const [isPending, startTransition] = useTransition();
 
   function refetch(next: InvoiceFilters, nextPage = page) {
@@ -201,50 +369,20 @@ export function InvoiceList({
               </TableCell>
             </TableRow>
           )}
-          {invoices.map((inv) => (
-            <TableRow key={inv.id}>
-              <TableCell className="font-medium">
-                <Link href={`/billing/${inv.id}`} className="hover:underline">
-                  {inv.invoice_no}
-                </Link>
-              </TableCell>
-              <TableCell>{new Date(inv.created_at).toLocaleString()}</TableCell>
-              <TableCell>{inv.customers?.name ?? "Walk-in"}</TableCell>
-              <TableCell className="text-muted-foreground">{inv.biller?.full_name ?? "—"}</TableCell>
-              <TableCell className="capitalize">{inv.payment_mode}</TableCell>
-              <TableCell className="flex flex-wrap gap-1">
-                <Badge variant={inv.status === "returned" ? "destructive" : "secondary"}>
-                  {inv.status}
-                </Badge>
-                {inv.is_free && <Badge variant="outline">Free</Badge>}
-                {inv.edited_at && <Badge variant="outline">Edited</Badge>}
-                {inv.is_pending && <Badge variant="destructive">Pending</Badge>}
-              </TableCell>
-              <TableCell className="text-right">
-                {inv.grand_total.toFixed(2)}
-                {inv.is_pending && (
-                  <div className="text-xs text-destructive">
-                    {(inv.grand_total - inv.amount_paid).toFixed(2)} pending
-                  </div>
-                )}
-              </TableCell>
-              <TableCell className="flex justify-end gap-2">
-                <Button asChild variant="outline" size="sm">
-                  <Link href={`/billing/${inv.id}`}>View</Link>
-                </Button>
-                {canEdit && inv.status === "paid" && (
-                  <Button asChild variant="outline" size="sm">
-                    <Link href={`/billing/${inv.id}/edit`}>Edit</Link>
-                  </Button>
-                )}
-                {inv.status === "paid" && (
-                  <Button variant="outline" size="sm" onClick={() => handleReturn(inv.id)}>
-                    Return
-                  </Button>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
+          {groups.map((group) =>
+            group.bills.length === 1 ? (
+              <BillRow key={group.key} inv={group.bills[0]} canEdit={canEdit} onReturn={handleReturn} />
+            ) : (
+              <CheckoutRows
+                key={group.key}
+                group={group}
+                expanded={expanded.has(group.key)}
+                onToggle={() => toggle(group.key)}
+                canEdit={canEdit}
+                onReturn={handleReturn}
+              />
+            ),
+          )}
         </TableBody>
       </Table>
       <PaginationControls page={page} pageSize={PAGE_SIZE} total={count} onPageChange={setPage} />

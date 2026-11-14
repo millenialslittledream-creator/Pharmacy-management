@@ -121,3 +121,49 @@ export async function getSalesByMember(from: string, to: string) {
   );
   return cached();
 }
+
+// "Other" money (consumables / other charges) is reported on its own and is
+// never added into the medicine revenue, profit or order figures above.
+export async function getOtherSummary(from: string, to: string) {
+  const { supabase, orgId, userId } = await requireOrgId();
+  const cached = unstable_cache(
+    async () => {
+      const { data, error } = await supabase.rpc("other_summary", { p_from: from, p_to: to });
+      if (error) throw error;
+      return data[0];
+    },
+    ["other-summary", orgId, userId, from, to],
+    { revalidate: REVALIDATE_SECONDS, tags: [`dashboard-${orgId}`] },
+  );
+  return cached();
+}
+
+export async function getOtherIncomeTop(from: string, to: string, limit = 10) {
+  const { supabase, orgId, role } = await requireOrgId();
+  if (role !== "ceo") return [];
+  const cached = unstable_cache(
+    async () => {
+      const { data, error } = await supabase.rpc("other_income_top", { p_from: from, p_to: to, p_limit: limit });
+      if (error) throw error;
+      return data;
+    },
+    ["other-income-top", orgId, from, to, String(limit)],
+    { revalidate: REVALIDATE_SECONDS, tags: [`dashboard-${orgId}`] },
+  );
+  return cached();
+}
+
+export async function getReceivablesSplit() {
+  const { supabase, orgId, role } = await requireOrgId();
+  if (role !== "ceo") return null;
+  const cached = unstable_cache(
+    async () => {
+      const { data, error } = await supabase.rpc("receivables_split");
+      if (error) throw error;
+      return data[0];
+    },
+    ["receivables-split", orgId],
+    { revalidate: REVALIDATE_SECONDS, tags: [`dashboard-${orgId}`] },
+  );
+  return cached();
+}

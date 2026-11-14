@@ -43,6 +43,7 @@ type EditLine = {
   qty: number;
   unitRate: number;
   discountPct: number;
+  taxRate: number;
 };
 
 export function EditInvoiceForm({
@@ -101,6 +102,7 @@ export function EditInvoiceForm({
         qty,
         unitRate: batch.sale_rate,
         discountPct: 0,
+        taxRate: stagedMedicine.tax_rate ?? 0,
       },
     ]);
     setStagedMedicine(null);
@@ -123,7 +125,13 @@ export function EditInvoiceForm({
   );
   const discount = isFree ? 0 : Number(billDiscount) || 0;
   const chargesTotal = isFree ? 0 : chargesSum(chargeRows);
-  const grandTotal = isFree ? 0 : Math.max(0, subtotal - discount) + chargesTotal;
+  const taxTotal = isFree
+    ? 0
+    : cart.reduce(
+        (sum, line) => sum + line.qty * line.unitRate * (1 - line.discountPct / 100) * (line.taxRate / 100),
+        0,
+      );
+  const grandTotal = isFree ? 0 : Math.max(0, subtotal + taxTotal - discount) + chargesTotal;
 
   function handleSave() {
     const { charges, error: chargesError } = parseCharges(isFree ? [] : chargeRows);
@@ -131,8 +139,8 @@ export function EditInvoiceForm({
       toast.error(chargesError);
       return;
     }
-    if (cart.length === 0 && charges.length === 0) {
-      toast.error("An invoice must have at least one item");
+    if (cart.length === 0) {
+      toast.error("A medicine bill needs at least one item. To remove it completely, return the bill instead.");
       return;
     }
     const items: InvoiceLineInput[] = cart.map((line) => ({
@@ -247,7 +255,15 @@ export function EditInvoiceForm({
           </TableBody>
         </Table>
 
-        {!isFree && <ChargesEditor rows={chargeRows} onChange={setChargeRows} />}
+        {!isFree && (
+          <div className="space-y-1.5">
+            <ChargesEditor rows={chargeRows} onChange={setChargeRows} />
+            <p className="text-xs text-muted-foreground">
+              Consumables / other charges are saved as a separate bill linked to this one, and are kept
+              apart from medicine sales in the reports.
+            </p>
+          </div>
+        )}
 
         {!isFree && (
           <div className="max-w-xs space-y-1.5">
@@ -261,6 +277,12 @@ export function EditInvoiceForm({
             <span>Subtotal</span>
             <span>{subtotal.toFixed(2)}</span>
           </div>
+          {taxTotal > 0 && (
+            <div className="flex justify-between">
+              <span>GST</span>
+              <span>+{taxTotal.toFixed(2)}</span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>Discount</span>
             <span>-{discount.toFixed(2)}</span>

@@ -74,13 +74,23 @@ export type InvoiceLineInput = {
 
 export type InvoiceChargeInput = { name: string; amount: number };
 
+export type CheckoutBill = {
+  id: string;
+  invoice_no: string;
+  kind: "medicine" | "other";
+  grand_total: number;
+  amount_paid: number;
+  status: Database["public"]["Enums"]["invoice_status"];
+  is_pending: boolean | null;
+};
+
 export async function getInvoiceDetail(invoiceId: string) {
   const { supabase } = await requireOrgId();
 
   const { data: invoice, error: invoiceError } = await supabase
     .from("invoices")
     .select(
-      "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, taxable_value, cgst_total, sgst_total, charges_total, is_free, edited_at, amount_paid, payment_due_at, is_pending, customers(name, phone), organizations(name, gstin, address, phone), biller:profiles!invoices_created_by_fkey(full_name), editor:profiles!invoices_edited_by_fkey(full_name)",
+      "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, taxable_value, cgst_total, sgst_total, charges_total, kind, checkout_id, is_free, edited_at, amount_paid, payment_due_at, is_pending, customers(name, phone), organizations(name, gstin, address, phone), biller:profiles!invoices_created_by_fkey(full_name), editor:profiles!invoices_edited_by_fkey(full_name)",
     )
     .eq("id", invoiceId)
     .single();
@@ -101,17 +111,46 @@ export async function getInvoiceDetail(invoiceId: string) {
     .order("created_at");
   if (chargesError) throw chargesError;
 
-  return { invoice, items, charges };
+  // The other bill(s) created in the same checkout (medicine bill + other bill).
+  let siblings: CheckoutBill[] = [];
+  if (invoice.checkout_id) {
+    const { data, error: siblingsError } = await supabase
+      .from("invoices")
+      .select("id, invoice_no, kind, grand_total, amount_paid, status, is_pending")
+      .eq("checkout_id", invoice.checkout_id)
+      .order("kind");
+    if (siblingsError) throw siblingsError;
+    siblings = data as CheckoutBill[];
+  }
+
+  return { invoice, items, charges, siblings };
 }
 
 export async function getInvoiceForEdit(invoiceId: string) {
   const { role } = await requireOrgId();
   if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
 
-  const { invoice, items, charges } = await getInvoiceDetail(invoiceId);
+  const { invoice, items, charges, siblings } = await getInvoiceDetail(invoiceId);
   if (invoice.status === "returned") throw new Error("Cannot edit a returned invoice");
 
-  return { invoice, items, charges };
+  // The editor shows the medicine items together with the charges of the
+  // checkout's other bill; saving re-splits them into the two bills.
+  let editCharges = charges;
+  if (invoice.kind === "medicine") {
+    const other = siblings.find((b) => b.kind === "other" && b.status !== "returned");
+    if (other) {
+      const { supabase } = await requireOrgId();
+      const { data, error } = await supabase
+        .from("invoice_charges")
+        .select("id, name, amount")
+        .eq("invoice_id", other.id)
+        .order("created_at");
+      if (error) throw error;
+      editCharges = data;
+    }
+  }
+
+  return { invoice, items, charges: editCharges, siblings };
 }
 
 function generateInvoiceNo(prefix: string) {
@@ -131,7 +170,7 @@ async function submitInvoiceImpl(input: {
 }) {
   const { supabase, orgId, invoicePrefix } = await requireOrgId();
 
-  const { data, error } = await supabase.rpc("create_invoice", {
+  const { data, error } = await supabase.rpc("create_checkout", {
     p_org_id: orgId,
     p_invoice_no: generateInvoiceNo(invoicePrefix),
     p_customer_id: input.customerId ?? null,
@@ -180,24 +219,28 @@ async function notifyInvoiceByWhatsApp(orgId: string, customerId: string, invoic
     .single();
   if (!customer?.phone) return;
 
-  const { invoice, items, charges } = await getInvoiceDetail(invoiceId);
-  const biller = invoice.biller as unknown as { full_name: string } | null;
+  const first = await getInvoiceDetail(invoiceId);
+  // A checkout with medicines and other charges is two bills: send both.
+  const ids = [invoiceId, ...first.siblings.filter((s) => s.id !== invoiceId).map((s) => s.id)];
 
-  const pdfBuffer = await generateInvoicePdf(invoice, items, org, customer, biller?.full_name ?? null, charges);
+  for (const id of ids) {
+    const { invoice, items, charges } = id === invoiceId ? first : await getInvoiceDetail(id);
+    const biller = invoice.biller as unknown as { full_name: string } | null;
+    const pdfBuffer = await generateInvoicePdf(invoice, items, org, customer, biller?.full_name ?? null, charges);
 
-  const pendingAmount = invoice.grand_total - invoice.amount_paid;
-  const billLine = invoice.is_free
-    ? `${org.name}: Your free bill ${invoice.invoice_no} is ready. Thank you!`
-    : pendingAmount > 0
-      ? `${org.name}: Your bill ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. You paid ₹${invoice.amount_paid.toFixed(2)} — ₹${pendingAmount.toFixed(2)} pending${invoice.payment_due_at ? ` by ${new Date(invoice.payment_due_at).toLocaleDateString()}` : ""}.`
-      : `${org.name}: Your bill ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. Thank you for your purchase!`;
+    const label = invoice.kind === "other" ? "other-charges bill" : "bill";
+    const pendingAmount = invoice.grand_total - invoice.amount_paid;
+    const billLine = invoice.is_free
+      ? `${org.name}: Your free bill ${invoice.invoice_no} is ready. Thank you!`
+      : pendingAmount > 0
+        ? `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. You paid ₹${invoice.amount_paid.toFixed(2)} — ₹${pendingAmount.toFixed(2)} pending${invoice.payment_due_at ? ` by ${new Date(invoice.payment_due_at).toLocaleDateString()}` : ""}.`
+        : `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. Thank you for your purchase!`;
 
-  await sendWhatsAppMessage(
-    orgId,
-    customer.phone,
-    billLine,
-    { buffer: pdfBuffer, fileName: `${invoice.invoice_no}.pdf` },
-  );
+    await sendWhatsAppMessage(orgId, customer.phone, billLine, {
+      buffer: pdfBuffer,
+      fileName: `${invoice.invoice_no}.pdf`,
+    });
+  }
 }
 
 export type InvoiceFilters = {
@@ -209,6 +252,26 @@ export type InvoiceFilters = {
   pendingOnly?: boolean;
 };
 
+const LIST_SELECT =
+  "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, is_free, edited_at, amount_paid, payment_due_at, is_pending, kind, checkout_id, customers(name), biller:profiles!invoices_created_by_fkey(full_name)";
+
+// Pulls in the other half of any checkout that was split across the page edge
+// or hidden by a filter, so a two-bill checkout is always shown as a pair.
+async function withCheckoutSiblings<T extends { id: string; checkout_id: string | null; created_at: string; kind: string }>(
+  supabase: Awaited<ReturnType<typeof requireOrgId>>["supabase"],
+  rows: T[],
+): Promise<T[]> {
+  const groupIds = Array.from(new Set(rows.map((r) => r.checkout_id).filter((g): g is string => Boolean(g))));
+  if (groupIds.length === 0) return rows;
+  const { data, error } = await supabase.from("invoices").select(LIST_SELECT).in("checkout_id", groupIds);
+  if (error) throw error;
+  const have = new Set(rows.map((r) => r.id));
+  const merged = [...rows, ...((data ?? []) as unknown as T[]).filter((r) => !have.has(r.id))];
+  return merged.sort(
+    (a, b) => b.created_at.localeCompare(a.created_at) || a.kind.localeCompare(b.kind),
+  );
+}
+
 export async function listInvoices(filters: InvoiceFilters, page = 1, pageSize = 20) {
   const { supabase } = await requireOrgId();
 
@@ -219,7 +282,7 @@ export async function listInvoices(filters: InvoiceFilters, page = 1, pageSize =
   let query = supabase
     .from("invoices")
     .select(
-      "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, is_free, edited_at, amount_paid, payment_due_at, is_pending, customers(name), biller:profiles!invoices_created_by_fkey(full_name)",
+      LIST_SELECT,
       { count: "exact" },
     )
     .order("created_at", { ascending: false });
@@ -240,13 +303,16 @@ export async function listInvoices(filters: InvoiceFilters, page = 1, pageSize =
         .includes(needle),
     );
     const from = (page - 1) * pageSize;
-    return { data: filtered.slice(from, from + pageSize), count: filtered.length };
+    return {
+      data: await withCheckoutSiblings(supabase, filtered.slice(from, from + pageSize)),
+      count: filtered.length,
+    };
   }
 
   const from = (page - 1) * pageSize;
   const { data, error, count } = await query.range(from, from + pageSize - 1);
   if (error) throw error;
-  return { data, count: count ?? 0 };
+  return { data: await withCheckoutSiblings(supabase, data), count: count ?? 0 };
 }
 
 async function returnInvoiceImpl(invoiceId: string) {
@@ -279,7 +345,7 @@ async function editInvoiceImpl(
   const { supabase, orgId, role } = await requireOrgId();
   if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
 
-  const { error } = await supabase.rpc("edit_invoice", {
+  const { error } = await supabase.rpc("edit_checkout", {
     p_invoice_id: invoiceId,
     p_discount_total: input.discountTotal,
     p_charges: input.charges ?? [],
@@ -318,4 +384,19 @@ export async function recordPayment(...args: Parameters<typeof recordPaymentImpl
 
 export async function editInvoice(...args: Parameters<typeof editInvoiceImpl>) {
   return run(() => editInvoiceImpl(...args));
+}
+
+async function editOtherInvoiceImpl(invoiceId: string, charges: InvoiceChargeInput[]) {
+  const { supabase, orgId, role } = await requireOrgId();
+  if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
+
+  const { error } = await supabase.rpc("edit_other_invoice", { p_invoice_id: invoiceId, p_charges: charges });
+  if (error) throw error;
+  revalidatePath("/billing");
+  revalidatePath(`/billing/${invoiceId}`);
+  updateTag(`dashboard-${orgId}`);
+}
+
+export async function editOtherInvoice(...args: Parameters<typeof editOtherInvoiceImpl>) {
+  return run(() => editOtherInvoiceImpl(...args));
 }
