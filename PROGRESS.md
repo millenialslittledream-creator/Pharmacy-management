@@ -169,3 +169,17 @@
 **What was done**: A checkout with medicines AND other charges (consumables) now creates two linked bills (`invoices.kind` 'medicine' | 'other', shared `checkout_id`; other bill number = `<no>-O`). `create_checkout` / `edit_checkout` / `edit_other_invoice` RPCs; payments cover the medicine bill first. Reports: for any invoice other-part = `charges_total`, medicine-part = `grand_total - charges_total`, so medicine revenue/profit/orders never include other money; new `other_summary`, `other_income_top`, `receivables_split`, `sales_by_member.other_total`. UI: grouped bar in Billing list (expands to two sub-bills), bill page shows one bill at a time with a selector + Download PDF per bill (`/api/invoices/[id]/pdf`) + Back button, combined editor (items + other charges, re-splits on save), CEO/Sales dashboards show Other separately. Existing bills with embedded charges were split by migration (backup tables `_bak_split_*`; totals, payments and customer balances verified unchanged). Also fixed: POS total now includes GST and blank "amount received" = paid in full (was leaving the GST pending and asking for a customer); Record payment compares whole paise; amounts stored to the paisa; WhatsApp sends both bills; one overdue reminder per customer.
 **Files changed**: billing/dashboard/inventory actions, invoice list/page/card, edit forms, POS, dashboards, PDF route, cron route, types.
 **Next steps**: after deploy re-run the split check (any bill created by the old code in the gap with `kind='medicine' and charges_total>0`); drop `_bak_split_*` once the customer confirms their old bills look right.
+
+## 2026-12-14 - Client changes: CEO name, team removal, bill edit payments + history, medicine search, batch no
+**Status**: Completed
+**What was done**:
+- Harihara CEO display name set to "Chandrika" (live data change).
+- CEO can remove / restore team members (soft: `profiles.removed_at` + auth ban; migration `remove_team_members`). Removed users are redirected via `/api/auth/removed`.
+- Billing list: search billed invoices by medicine or generic name.
+- Bill view and PDF: HSN column replaced by Batch No; PDF rows grow for long names.
+- Edit screen: payment mode, total received, amount received now, customer for walk-ins (`saveCheckout` -> `save_checkout`).
+- Edit history: who changed what and when (`invoice_edits` table, written only by `save_checkout`); "Edited by <name>" in the list. Migration `save_checkout_with_payments_and_history`. A save with no change is not marked edited. History starts today; earlier edits only show the last editor. The "Record payment" button does not add a history entry.
+- Tested in ZZ Review Test Org (database scenarios rolled back; browser saves left test data). tsc, eslint, build pass.
+- Full data backup taken first: `../pharrmasy-backups/2026-12-14T08-14-55/`.
+**Files changed**: billing actions/forms/list, `payment-section.tsx`, `edit-history.tsx`, team page/actions, `member-access-buttons.tsx`, `invoice-card.tsx`, `invoice-pdf.ts`, `supabase/middleware.ts`, `api/auth/removed/route.ts`
+**Next steps**: `edit_checkout`, `edit_invoice`, `edit_other_invoice` are no longer called by the app and can be dropped later. Three Harihara bills showing more received than their total are left as they are (client decision).

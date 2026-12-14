@@ -15,7 +15,10 @@ export async function login(formData: FormData) {
   });
 
   if (error) {
-    redirect(`/login?error=${encodeURIComponent(error.message)}`);
+    const message = /banned/i.test(error.message)
+      ? "Your access to this pharmacy has been removed. Please contact your CEO."
+      : error.message;
+    redirect(`/login?error=${encodeURIComponent(message)}`);
   }
 
   revalidatePath("/", "layout");

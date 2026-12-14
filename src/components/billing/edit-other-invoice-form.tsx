@@ -11,24 +11,39 @@ import {
   parseCharges,
   type ChargeRow,
 } from "@/components/billing/charges-editor";
-import { editOtherInvoice } from "@/lib/actions/billing";
+import { saveCheckout } from "@/lib/actions/billing";
+import {
+  PaymentSection,
+  computeMoney,
+  initialPayment,
+  paymentInput,
+} from "@/components/billing/payment-section";
+import type { Database } from "@/lib/supabase/types";
 import { errorMessage, unwrap } from "@/lib/action-result";
 
 // Edit the charges of an "other" (consumables / other charges) bill.
 export function EditOtherInvoiceForm({
   invoiceId,
   initialCharges,
-  amountPaid,
+  paymentMode,
+  alreadyPaid,
+  oldTotal,
+  customerName,
 }: {
   invoiceId: string;
   initialCharges: ChargeRow[];
-  amountPaid: number;
+  paymentMode: Database["public"]["Enums"]["payment_mode"];
+  alreadyPaid: number;
+  oldTotal: number;
+  customerName: string | null;
 }) {
   const router = useRouter();
   const [rows, setRows] = useState<ChargeRow[]>(initialCharges);
   const [isPending, startTransition] = useTransition();
 
-  const total = chargesSum(rows);
+  const [payment, setPayment] = useState(() => initialPayment(paymentMode));
+  const total = Math.round(chargesSum(rows) * 100) / 100;
+  const context = { billTotal: total, alreadyPaid, oldTotal, customerName };
 
   function handleSave() {
     const { charges, error } = parseCharges(rows);
@@ -40,13 +55,14 @@ export function EditOtherInvoiceForm({
       toast.error("Add at least one charge, or return this bill instead");
       return;
     }
-    if (total < amountPaid) {
-      toast.error(`The total can't be below the ${amountPaid.toFixed(2)} already paid`);
+    const { error: moneyError } = computeMoney(payment, context);
+    if (moneyError) {
+      toast.error(moneyError);
       return;
     }
     startTransition(async () => {
       try {
-        unwrap(await editOtherInvoice(invoiceId, charges));
+        unwrap(await saveCheckout(invoiceId, { charges, ...(await paymentInput(payment, context)) }));
         toast.success("Bill updated");
         router.push(`/billing/${invoiceId}`);
         router.refresh();
@@ -63,18 +79,7 @@ export function EditOtherInvoiceForm({
       </CardHeader>
       <CardContent className="space-y-4">
         <ChargesEditor rows={rows} onChange={setRows} />
-        <div className="max-w-xs space-y-1 border-t pt-3 text-sm">
-          <div className="flex justify-between text-base font-semibold">
-            <span>Total</span>
-            <span>{total.toFixed(2)}</span>
-          </div>
-          {amountPaid > 0 && (
-            <div className="flex justify-between text-muted-foreground">
-              <span>Already paid</span>
-              <span>{amountPaid.toFixed(2)}</span>
-            </div>
-          )}
-        </div>
+        <PaymentSection state={payment} onChange={setPayment} context={context} />
         <Button onClick={handleSave} disabled={isPending}>
           {isPending ? "Saving..." : "Save changes"}
         </Button>

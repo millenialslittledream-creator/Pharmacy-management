@@ -10,9 +10,14 @@ import { Button } from "@/components/ui/button";
 import { logout } from "@/lib/actions/auth";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { user, profile } = await getAuthContext();
+  const { supabase, user, profile } = await getAuthContext();
   if (!user) redirect("/login");
-  if (!profile) redirect("/onboarding");
+  if (!profile) {
+    // A removed member can't read their own profile any more; sign them out
+    // rather than sending them to "create a pharmacy".
+    const { data: removed } = await supabase.rpc("my_access_removed");
+    redirect(removed ? "/api/auth/removed" : "/onboarding");
+  }
 
   const orgName = (profile.organizations as unknown as { name: string } | null)?.name ?? "Pharmacy";
   const initial = profile.full_name?.charAt(0).toUpperCase() ?? "?";

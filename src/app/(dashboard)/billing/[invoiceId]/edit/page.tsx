@@ -27,6 +27,18 @@ export default async function EditInvoicePage({
     if (medicineBill) redirect(`/billing/${medicineBill.id}/edit`);
   }
 
+  // Money is handled across the checkout (medicine bill + other bill).
+  const otherBill = siblings.find((b) => b.kind === "other" && b.status !== "returned" && b.id !== invoice.id);
+  const alreadyPaid = Math.round((invoice.amount_paid + (otherBill?.amount_paid ?? 0)) * 100) / 100;
+  const oldTotal = Math.round((invoice.grand_total + (otherBill?.grand_total ?? 0)) * 100) / 100;
+  const customer = invoice.customers as unknown as { name: string } | null;
+  const money = {
+    paymentMode: invoice.payment_mode,
+    alreadyPaid,
+    oldTotal,
+    customerName: customer?.name ?? null,
+  };
+
   const initialItems = items.map((item) => {
     const batch = item.medicine_batches as unknown as {
       batch_no: string;
@@ -54,13 +66,15 @@ export default async function EditInvoicePage({
       {invoice.kind === "other" ? (
         <EditOtherInvoiceForm
           invoiceId={invoiceId}
-          amountPaid={invoice.amount_paid}
+          {...money}
           initialCharges={charges.map((c) => ({ name: c.name, amount: String(c.amount) }))}
         />
       ) : (
         <EditInvoiceForm
           invoiceId={invoiceId}
           isFree={invoice.is_free}
+          storedMedicineTotal={invoice.grand_total}
+          {...money}
           initialDiscountTotal={invoice.discount_total}
           initialItems={initialItems}
           initialCharges={charges.map((c) => ({ name: c.name, amount: String(c.amount) }))}

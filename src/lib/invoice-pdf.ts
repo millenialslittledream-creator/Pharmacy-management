@@ -106,15 +106,15 @@ export async function generateInvoicePdf(
 
   doc.moveDown(1);
 
-  const col = { sno: 40, name: 58, hsn: 168, expiry: 200, qty: 246, rate: 272, disc: 312, taxable: 344, tax: 450, total: 505 };
-  const colW = { sno: 16, name: 108, hsn: 30, expiry: 44, qty: 24, rate: 38, disc: 30, taxable: 40, tax: 50, total: 50 };
+  const col = { sno: 40, name: 58, batch: 186, expiry: 256, qty: 298, rate: 324, disc: 366, taxable: 400, tax: 450, total: 505 };
+  const colW = { sno: 16, name: 124, batch: 66, expiry: 38, qty: 22, rate: 38, disc: 30, taxable: 46, tax: 50, total: 50 };
 
   const tableTop = doc.y;
   if (!isOther) {
     doc.fillColor(GRAY).font("Helvetica-Bold").fontSize(7.5);
     doc.text("#", col.sno, tableTop, { width: colW.sno });
     doc.text("MEDICINE", col.name, tableTop);
-    doc.text("HSN", col.hsn, tableTop, { width: colW.hsn });
+    doc.text("BATCH NO", col.batch, tableTop, { width: colW.batch });
     doc.text("EXPIRY", col.expiry, tableTop, { width: colW.expiry });
     doc.text("QTY", col.qty, tableTop, { width: colW.qty, align: "right" });
     doc.text("RATE", col.rate, tableTop, { width: colW.rate, align: "right" });
@@ -134,13 +134,20 @@ export async function generateInvoicePdf(
   let y = tableTop + 20;
   items.forEach((item, index) => {
     const name = item.medicine_batches?.medicines?.name ?? "—";
-    const hsn = item.medicine_batches?.medicines?.hsn_code ?? "—";
+    const batchNo = item.medicine_batches?.batch_no ?? "—";
     const expiry = formatMonthYear(item.medicine_batches?.expiry_date);
-    doc.fillColor(GRAY).font("Helvetica").fontSize(8.5);
+    // grow the row when a long medicine name or batch number wraps
+    doc.font("Helvetica").fontSize(8.5);
+    const rowHeight = Math.max(
+      18,
+      doc.heightOfString(name, { width: colW.name }) + 8,
+      doc.heightOfString(batchNo, { width: colW.batch }) + 8,
+    );
+    doc.fillColor(GRAY);
     doc.text(String(index + 1), col.sno, y, { width: colW.sno });
     doc.fillColor("#111");
     doc.text(name, col.name, y, { width: colW.name });
-    doc.fillColor(GRAY).fontSize(8).text(hsn, col.hsn, y, { width: colW.hsn });
+    doc.fillColor(GRAY).fontSize(8).text(batchNo, col.batch, y, { width: colW.batch });
     doc.text(expiry, col.expiry, y, { width: colW.expiry });
     doc.fillColor("#111").fontSize(8.5);
     doc.text(String(item.qty), col.qty, y, { width: colW.qty, align: "right" });
@@ -158,7 +165,7 @@ export async function generateInvoicePdf(
     }
     doc.fillColor("#111").font("Helvetica-Bold").fontSize(8.5);
     doc.text((item.line_total + item.tax_amount).toFixed(2), col.total, y, { width: colW.total, align: "right" });
-    y += 18;
+    y += rowHeight;
   });
 
   doc.moveTo(LEFT, y).lineTo(RIGHT, y).strokeColor(LIGHT_RULE).lineWidth(1).stroke();

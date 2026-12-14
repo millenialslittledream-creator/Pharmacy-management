@@ -6,6 +6,7 @@ import { requireOrgId } from "@/lib/actions/require-org";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InvoiceCard } from "@/components/billing/invoice-card";
+import { EditHistory } from "@/components/billing/edit-history";
 import { PrintButton } from "@/components/billing/print-button";
 
 export default async function InvoiceDetailPage({
@@ -106,6 +107,7 @@ export default async function InvoiceDetailPage({
       )}
 
       <InvoiceCard detail={detail} />
+      <EditHistory history={detail.history} />
     </div>
   );
 }

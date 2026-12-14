@@ -56,11 +56,16 @@ export async function updateSession(request: NextRequest) {
       .eq("id", user.id)
       .single();
 
-    // No profile yet means signup didn't finish bootstrapping an org.
-    if (!profile && path !== "/onboarding") {
-      const url = request.nextUrl.clone();
-      url.pathname = "/onboarding";
-      return NextResponse.redirect(url);
+    // No readable profile means either signup didn't finish bootstrapping an
+    // org, or the CEO removed this person (removed users can't read theirs).
+    if (!profile) {
+      const { data: removed } = await supabase.rpc("my_access_removed");
+      if (removed || path !== "/onboarding") {
+        const url = request.nextUrl.clone();
+        url.pathname = removed ? "/api/auth/removed" : "/onboarding";
+        url.search = "";
+        return NextResponse.redirect(url);
+      }
     }
 
     const blockedPrefixes: Record<string, string[]> = {

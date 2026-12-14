@@ -123,7 +123,15 @@ export async function getInvoiceDetail(invoiceId: string) {
     siblings = data as CheckoutBill[];
   }
 
-  return { invoice, items, charges, siblings };
+  // Edits are recorded once per checkout, so show them on either of its bills.
+  const { data: history, error: historyError } = await supabase
+    .from("invoice_edits")
+    .select("id, created_at, changes, editor:profiles(full_name)")
+    .in("invoice_id", siblings.length > 0 ? siblings.map((b) => b.id) : [invoiceId])
+    .order("created_at", { ascending: false });
+  if (historyError) throw historyError;
+
+  return { invoice, items, charges, siblings, history };
 }
 
 export async function getInvoiceForEdit(invoiceId: string) {
@@ -247,13 +255,14 @@ export type InvoiceFilters = {
   from?: string;
   to?: string;
   customerName?: string;
+  medicineName?: string;
   paymentMode?: PaymentMode;
   status?: Database["public"]["Enums"]["invoice_status"];
   pendingOnly?: boolean;
 };
 
 const LIST_SELECT =
-  "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, is_free, edited_at, amount_paid, payment_due_at, is_pending, kind, checkout_id, customers(name), biller:profiles!invoices_created_by_fkey(full_name)";
+  "id, invoice_no, created_at, payment_mode, status, grand_total, discount_total, is_free, edited_at, amount_paid, payment_due_at, is_pending, kind, checkout_id, customers(name), biller:profiles!invoices_created_by_fkey(full_name), editor:profiles!invoices_edited_by_fkey(full_name)";
 
 // Pulls in the other half of any checkout that was split across the page edge
 // or hidden by a filter, so a two-bill checkout is always shown as a pair.
@@ -279,13 +288,22 @@ export async function listInvoices(filters: InvoiceFilters, page = 1, pageSize =
   // it's set we pull a wider window and paginate the filtered result in memory.
   const hasNameFilter = Boolean(filters.customerName);
 
+  // Searching by medicine: an inner join keeps only bills that contain it.
+  const medicine = filters.medicineName ? sanitizeSearchTerm(filters.medicineName) : "";
+  const select = medicine
+    ? `${LIST_SELECT}, match:invoice_items!inner(medicine_batches!inner(medicines!inner(name, generic_name)))`
+    : LIST_SELECT;
+
   let query = supabase
     .from("invoices")
-    .select(
-      LIST_SELECT,
-      { count: "exact" },
-    )
+    .select(select as typeof LIST_SELECT, { count: "exact" })
     .order("created_at", { ascending: false });
+
+  if (medicine) {
+    query = query.or(`name.ilike.%${medicine}%,generic_name.ilike.%${medicine}%`, {
+      referencedTable: "match.medicine_batches.medicines",
+    });
+  }
 
   if (filters.from) query = query.gte("created_at", filters.from);
   if (filters.to) query = query.lte("created_at", filters.to);
@@ -338,33 +356,6 @@ async function recordPaymentImpl(invoiceId: string, amount: number, method: Paym
   updateTag(`dashboard-${orgId}`);
 }
 
-async function editInvoiceImpl(
-  invoiceId: string,
-  input: { items: InvoiceLineInput[]; discountTotal: number; charges?: InvoiceChargeInput[] },
-) {
-  const { supabase, orgId, role } = await requireOrgId();
-  if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
-
-  const { error } = await supabase.rpc("edit_checkout", {
-    p_invoice_id: invoiceId,
-    p_discount_total: input.discountTotal,
-    p_charges: input.charges ?? [],
-    p_items: input.items.map((item) => ({
-      medicine_batch_id: item.medicine_batch_id,
-      qty: item.qty,
-      unit_rate: item.unit_rate,
-      discount_pct: item.discount_pct ?? 0,
-      prescribing_doctor: item.prescribing_doctor || null,
-      prescription_ref: item.prescription_ref || null,
-    })),
-  });
-
-  if (error) throw error;
-  revalidatePath("/billing");
-  revalidatePath(`/billing/${invoiceId}`);
-  revalidatePath("/inventory");
-  updateTag(`dashboard-${orgId}`);
-}
 
 export async function createQuickCustomer(...args: Parameters<typeof createQuickCustomerImpl>) {
   return run(() => createQuickCustomerImpl(...args));
@@ -382,21 +373,50 @@ export async function recordPayment(...args: Parameters<typeof recordPaymentImpl
   return run(() => recordPaymentImpl(...args));
 }
 
-export async function editInvoice(...args: Parameters<typeof editInvoiceImpl>) {
-  return run(() => editInvoiceImpl(...args));
-}
-
-async function editOtherInvoiceImpl(invoiceId: string, charges: InvoiceChargeInput[]) {
+// Everything the Edit screen can change, saved in one database transaction.
+async function saveCheckoutImpl(
+  invoiceId: string,
+  input: {
+    items?: InvoiceLineInput[];
+    discountTotal?: number;
+    charges: InvoiceChargeInput[];
+    paymentMode: PaymentMode;
+    customerId?: string;
+    totalReceived?: number;
+    receivedNow: number;
+    receivedMethod: PaymentMode;
+  },
+) {
   const { supabase, orgId, role } = await requireOrgId();
   if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
 
-  const { error } = await supabase.rpc("edit_other_invoice", { p_invoice_id: invoiceId, p_charges: charges });
+  const { error } = await supabase.rpc("save_checkout", {
+    p_invoice_id: invoiceId,
+    p_items: input.items?.map((item) => ({
+      medicine_batch_id: item.medicine_batch_id,
+      qty: item.qty,
+      unit_rate: item.unit_rate,
+      discount_pct: item.discount_pct ?? 0,
+      prescribing_doctor: item.prescribing_doctor || null,
+      prescription_ref: item.prescription_ref || null,
+    })),
+    p_discount_total: input.discountTotal ?? 0,
+    p_charges: input.charges,
+    p_payment_mode: input.paymentMode,
+    p_customer_id: input.customerId,
+    p_total_received: input.totalReceived,
+    p_received_now: input.receivedNow,
+    p_received_method: input.receivedMethod,
+  });
   if (error) throw error;
+
   revalidatePath("/billing");
   revalidatePath(`/billing/${invoiceId}`);
+  revalidatePath("/inventory");
+  revalidatePath("/customers");
   updateTag(`dashboard-${orgId}`);
 }
 
-export async function editOtherInvoice(...args: Parameters<typeof editOtherInvoiceImpl>) {
-  return run(() => editOtherInvoiceImpl(...args));
+export async function saveCheckout(...args: Parameters<typeof saveCheckoutImpl>) {
+  return run(() => saveCheckoutImpl(...args));
 }

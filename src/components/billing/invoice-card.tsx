@@ -31,6 +31,7 @@ export function InvoiceCard({ detail }: { detail: Detail }) {
             <Badge variant="outline">{isOther ? "Other charges" : "Medicines"}</Badge>
             <Badge variant={invoice.status === "returned" ? "destructive" : "secondary"}>{invoice.status}</Badge>
             {invoice.is_free && <Badge variant="outline">Free</Badge>}
+            {invoice.edited_at && <Badge variant="outline">Edited</Badge>}
             {invoice.is_pending && <Badge variant="destructive">Pending</Badge>}
           </div>
         </div>
@@ -63,7 +64,7 @@ export function InvoiceCard({ detail }: { detail: Detail }) {
               <tr className="border-b text-left text-xs uppercase tracking-wide text-muted-foreground">
                 <th className="py-2">S.No</th>
                 <th className="py-2">Medicine</th>
-                <th className="py-2">HSN</th>
+                <th className="py-2">Batch No</th>
                 <th className="py-2">Expiry</th>
                 <th className="py-2 text-right">Qty</th>
                 <th className="py-2 text-right">Rate</th>
@@ -85,9 +86,8 @@ export function InvoiceCard({ detail }: { detail: Detail }) {
                     <td className="py-2 text-muted-foreground">{index + 1}</td>
                     <td className="py-2">
                       {batch?.medicines?.name ?? "—"}
-                      <span className="ml-1 text-xs text-muted-foreground">{batch?.batch_no}</span>
                     </td>
-                    <td className="py-2 text-xs text-muted-foreground">{batch?.medicines?.hsn_code ?? "—"}</td>
+                    <td className="py-2 text-xs text-muted-foreground">{batch?.batch_no ?? "—"}</td>
                     <td className="py-2 text-xs text-muted-foreground">{formatMonthYear(batch?.expiry_date)}</td>
                     <td className="py-2 text-right">{item.qty}</td>
                     <td className="py-2 text-right">{item.unit_rate.toFixed(2)}</td>

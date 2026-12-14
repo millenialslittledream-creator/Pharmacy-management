@@ -31,7 +31,14 @@ import {
   parseCharges,
   type ChargeRow,
 } from "@/components/billing/charges-editor";
-import { editInvoice, listAvailableBatches, type InvoiceLineInput } from "@/lib/actions/billing";
+import { listAvailableBatches, saveCheckout, type InvoiceLineInput } from "@/lib/actions/billing";
+import {
+  PaymentSection,
+  computeMoney,
+  initialPayment,
+  paymentInput,
+} from "@/components/billing/payment-section";
+import type { Database } from "@/lib/supabase/types";
 import { errorMessage, unwrap } from "@/lib/action-result";
 
 type Batch = { id: string; batch_no: string; expiry_date: string; sale_rate: number; qty_in_stock: number };
@@ -52,12 +59,22 @@ export function EditInvoiceForm({
   initialDiscountTotal,
   initialItems,
   initialCharges,
+  storedMedicineTotal,
+  paymentMode,
+  alreadyPaid,
+  oldTotal,
+  customerName,
 }: {
   invoiceId: string;
   isFree: boolean;
   initialDiscountTotal: number;
   initialItems: EditLine[];
   initialCharges: ChargeRow[];
+  storedMedicineTotal: number;
+  paymentMode: Database["public"]["Enums"]["payment_mode"];
+  alreadyPaid: number;
+  oldTotal: number;
+  customerName: string | null;
 }) {
   const router = useRouter();
   const [stagedMedicine, setStagedMedicine] = useState<MedicineOption | null>(null);
@@ -68,6 +85,7 @@ export function EditInvoiceForm({
   const [cart, setCart] = useState<EditLine[]>(initialItems);
   const [chargeRows, setChargeRows] = useState<ChargeRow[]>(initialCharges);
   const [billDiscount, setBillDiscount] = useState(String(initialDiscountTotal));
+  const [payment, setPayment] = useState(() => initialPayment(paymentMode));
   const [isPending, startTransition] = useTransition();
 
   async function handleMedicineSelect(medicine: MedicineOption) {
@@ -131,7 +149,18 @@ export function EditInvoiceForm({
         (sum, line) => sum + line.qty * line.unitRate * (1 - line.discountPct / 100) * (line.taxRate / 100),
         0,
       );
-  const grandTotal = isFree ? 0 : Math.max(0, subtotal + taxTotal - discount) + chargesTotal;
+  // Untouched items keep the bill's stored total, so a payment-only edit can't
+  // drift by a paisa; the server leaves those items alone too.
+  const signature = (lines: EditLine[]) =>
+    lines.map((l) => `${l.batchId}|${l.qty}|${l.unitRate}|${l.discountPct}`).sort().join(",");
+  const itemsUnchanged = signature(cart) === signature(initialItems) && discount === (isFree ? 0 : initialDiscountTotal);
+  const medicineTotal = isFree
+    ? 0
+    : itemsUnchanged
+      ? storedMedicineTotal
+      : Math.round(Math.max(0, subtotal + taxTotal - discount) * 100) / 100;
+  const grandTotal = Math.round((medicineTotal + chargesTotal) * 100) / 100;
+  const context = { billTotal: grandTotal, alreadyPaid, oldTotal, customerName };
 
   function handleSave() {
     const { charges, error: chargesError } = parseCharges(isFree ? [] : chargeRows);
@@ -143,6 +172,11 @@ export function EditInvoiceForm({
       toast.error("A medicine bill needs at least one item. To remove it completely, return the bill instead.");
       return;
     }
+    const { error: moneyError } = computeMoney(payment, context);
+    if (moneyError) {
+      toast.error(moneyError);
+      return;
+    }
     const items: InvoiceLineInput[] = cart.map((line) => ({
       medicine_batch_id: line.batchId,
       qty: line.qty,
@@ -152,7 +186,14 @@ export function EditInvoiceForm({
 
     startTransition(async () => {
       try {
-        unwrap(await editInvoice(invoiceId, { items, discountTotal: discount, charges }));
+        unwrap(
+          await saveCheckout(invoiceId, {
+            items,
+            discountTotal: discount,
+            charges,
+            ...(await paymentInput(payment, context)),
+          }),
+        );
         toast.success("Invoice updated");
         router.push(`/billing/${invoiceId}`);
         router.refresh();
@@ -298,6 +339,8 @@ export function EditInvoiceForm({
             <span>{grandTotal.toFixed(2)}</span>
           </div>
         </div>
+
+        <PaymentSection state={payment} onChange={setPayment} context={context} />
 
         <Button onClick={handleSave} disabled={isPending}>
           {isPending ? "Saving..." : "Save changes"}

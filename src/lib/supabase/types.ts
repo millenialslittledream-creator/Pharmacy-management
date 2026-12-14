@@ -143,6 +143,48 @@ export type Database = {
           },
         ]
       }
+      invoice_edits: {
+        Row: {
+          changes: string[]
+          created_at: string
+          edited_by: string | null
+          id: string
+          invoice_id: string
+          org_id: string
+        }
+        Insert: {
+          changes: string[]
+          created_at?: string
+          edited_by?: string | null
+          id?: string
+          invoice_id: string
+          org_id: string
+        }
+        Update: {
+          changes?: string[]
+          created_at?: string
+          edited_by?: string | null
+          id?: string
+          invoice_id?: string
+          org_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "invoice_edits_edited_by_fkey"
+            columns: ["edited_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "invoice_edits_invoice_id_fkey"
+            columns: ["invoice_id"]
+            isOneToOne: false
+            referencedRelation: "invoices"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       invoice_items: {
         Row: {
           discount_pct: number
@@ -663,6 +705,7 @@ export type Database = {
           id: string
           last_seen_at: string | null
           org_id: string
+          removed_at: string | null
           role: Database["public"]["Enums"]["user_role"]
         }
         Insert: {
@@ -671,6 +714,7 @@ export type Database = {
           id: string
           last_seen_at?: string | null
           org_id: string
+          removed_at?: string | null
           role?: Database["public"]["Enums"]["user_role"]
         }
         Update: {
@@ -679,6 +723,7 @@ export type Database = {
           id?: string
           last_seen_at?: string | null
           org_id?: string
+          removed_at?: string | null
           role?: Database["public"]["Enums"]["user_role"]
         }
         Relationships: [
@@ -1014,6 +1059,21 @@ export type Database = {
         }[]
       }
       touch_last_seen: { Args: never; Returns: undefined }
+      my_access_removed: { Args: never; Returns: boolean }
+      save_checkout: {
+        Args: {
+          p_charges?: Json
+          p_customer_id?: string
+          p_discount_total?: number
+          p_invoice_id: string
+          p_items?: Json
+          p_payment_mode?: Database["public"]["Enums"]["payment_mode"]
+          p_received_method?: Database["public"]["Enums"]["payment_mode"]
+          p_received_now?: number
+          p_total_received?: number
+        }
+        Returns: undefined
+      }
       update_batch: {
         Args: {
           p_batch_id: string

@@ -12,6 +12,7 @@ import {
 import { InviteTeamDialog } from "@/components/team/invite-team-dialog";
 import { AddTeammateDialog } from "@/components/team/add-teammate-dialog";
 import { ResetPasswordDialog } from "@/components/team/reset-password-dialog";
+import { RemoveMemberButton, RestoreMemberButton } from "@/components/team/member-access-buttons";
 import { PendingInvites } from "@/components/team/pending-invites";
 import { formatLastActive, getPresence } from "@/lib/presence";
 
@@ -31,7 +32,8 @@ const STATUS_DOT = {
 
 export default async function TeamPage() {
   const [rawMembers, invites] = await Promise.all([listTeamMembers(), listPendingInvites()]);
-  const members = rawMembers.map((m) => ({
+  const removed = rawMembers.filter((m) => m.removed_at);
+  const members = rawMembers.filter((m) => !m.removed_at).map((m) => ({
     ...m,
     presence: getPresence(m.last_seen_at, m.last_sign_in_at),
   }));
@@ -90,7 +92,12 @@ export default async function TeamPage() {
                   </TableCell>
                   <TableCell>{new Date(m.created_at).toLocaleDateString()}</TableCell>
                   <TableCell className="text-right">
-                    {m.role !== "ceo" && <ResetPasswordDialog profileId={m.id} name={m.full_name} />}
+                    {m.role !== "ceo" && (
+                      <div className="flex justify-end gap-2">
+                        <ResetPasswordDialog profileId={m.id} name={m.full_name} />
+                        <RemoveMemberButton profileId={m.id} name={m.full_name} />
+                      </div>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -98,6 +105,33 @@ export default async function TeamPage() {
           </Table>
         </CardContent>
       </Card>
+
+      {removed.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Removed members</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableBody>
+                {removed.map((m) => (
+                  <TableRow key={m.id}>
+                    <TableCell>{m.full_name}</TableCell>
+                    <TableCell className="text-muted-foreground">{m.email ?? "—"}</TableCell>
+                    <TableCell className="text-muted-foreground capitalize">{m.role}</TableCell>
+                    <TableCell className="text-muted-foreground">
+                      Removed {new Date(m.removed_at!).toLocaleDateString()}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <RestoreMemberButton profileId={m.id} name={m.full_name} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardHeader>

@@ -46,18 +46,24 @@ type Invoice = {
   checkout_id: string | null;
   customers: { name: string } | null;
   biller: { full_name: string } | null;
+  editor: { full_name: string } | null;
 };
 
 const ALL = "__all__";
 
 type Group = { key: string; bills: Invoice[] };
 
+function EditedBadge({ inv }: { inv: Invoice | undefined }) {
+  if (!inv?.edited_at) return null;
+  return <Badge variant="outline">Edited{inv.editor ? ` by ${inv.editor.full_name}` : ""}</Badge>;
+}
+
 function StatusBadges({ inv }: { inv: Invoice }) {
   return (
     <>
       <Badge variant={inv.status === "returned" ? "destructive" : "secondary"}>{inv.status}</Badge>
       {inv.is_free && <Badge variant="outline">Free</Badge>}
-      {inv.edited_at && <Badge variant="outline">Edited</Badge>}
+      <EditedBadge inv={inv} />
       {inv.is_pending && <Badge variant="destructive">Pending</Badge>}
     </>
   );
@@ -156,6 +162,8 @@ function CheckoutRows({
         <TableCell className="flex flex-wrap gap-1">
           <Badge variant={allReturned ? "destructive" : "secondary"}>{allReturned ? "returned" : "paid"}</Badge>
           {pending > 0 && <Badge variant="destructive">Pending</Badge>}
+          {/* the most recently edited bill of the checkout */}
+          <EditedBadge inv={bills.filter((b) => b.edited_at).sort((a, b) => b.edited_at!.localeCompare(a.edited_at!))[0]} />
         </TableCell>
         <TableCell className="text-right">
           {total.toFixed(2)}
@@ -194,6 +202,7 @@ export function InvoiceList({
     initialPendingOnly ? { pendingOnly: true } : {},
   );
   const [customerName, setCustomerName] = useState("");
+  const [medicineName, setMedicineName] = useState("");
   const [page, setPage] = useState(1);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [count, setCount] = useState(0);
@@ -246,14 +255,18 @@ export function InvoiceList({
 
   useEffect(() => {
     const handle = setTimeout(() => {
-      const next = { ...filters, customerName: customerName || undefined };
+      const next = {
+        ...filters,
+        customerName: customerName || undefined,
+        medicineName: medicineName || undefined,
+      };
       setFilters(next);
       setPage(1);
       refetch(next, 1);
     }, 300);
     return () => clearTimeout(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerName]);
+  }, [customerName, medicineName]);
 
   function updateFilter(patch: Partial<InvoiceFilters>) {
     const next = { ...filters, ...patch };
@@ -294,6 +307,14 @@ export function InvoiceList({
             placeholder="Search customer..."
             value={customerName}
             onChange={(e) => setCustomerName(e.target.value)}
+          />
+        </div>
+        <div className="min-w-48">
+          <Label className="mb-1.5 block text-xs">Medicine</Label>
+          <Input
+            placeholder="Search medicine..."
+            value={medicineName}
+            onChange={(e) => setMedicineName(e.target.value)}
           />
         </div>
         <div className="w-40">

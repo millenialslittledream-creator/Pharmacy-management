@@ -13,7 +13,7 @@ export async function listTeamMembers() {
   const { supabase, role } = await requireOrgId();
   const { data, error } = await supabase
     .from("profiles")
-    .select("id, full_name, role, created_at, last_seen_at")
+    .select("id, full_name, role, created_at, last_seen_at, removed_at")
     .order("created_at");
   if (error) throw error;
 
@@ -110,7 +110,12 @@ async function createTeammateDirectImpl(input: {
     password: input.password,
     email_confirm: true,
   });
-  if (createError) throw new Error(createError.message);
+  if (createError) {
+    if (/registered/i.test(createError.message)) {
+      throw new Error("This email is taken. If you removed this person earlier, press Restore under Removed members.");
+    }
+    throw new Error(createError.message);
+  }
 
   const { error: profileError } = await admin.from("profiles").insert({
     id: created.user.id,
@@ -126,6 +131,44 @@ async function createTeammateDirectImpl(input: {
   }
 
   revalidatePath("/team");
+}
+
+// Someone who has billed can't be deleted (their bills point at them), so
+// "remove" switches the account off: the database stops returning anything for
+// them at once, and the login is blocked. Restore reverses both.
+async function setTeammateRemoved(profileId: string, removed: boolean) {
+  const { orgId, userId, role } = await requireOrgId();
+  if (role !== "ceo") throw new Error("Only the CEO can remove or restore team members");
+  if (profileId === userId) throw new Error("You can't remove your own account");
+
+  const admin = createAdminClient();
+  const { data: target } = await admin
+    .from("profiles")
+    .select("id, org_id, role")
+    .eq("id", profileId)
+    .single();
+  if (!target || target.org_id !== orgId) throw new Error("Teammate not found");
+  if (target.role === "ceo") throw new Error("The CEO account can't be removed");
+
+  const { error } = await admin
+    .from("profiles")
+    .update({ removed_at: removed ? new Date().toISOString() : null })
+    .eq("id", profileId);
+  if (error) throw error;
+
+  const { error: banError } = await admin.auth.admin.updateUserById(profileId, {
+    ban_duration: removed ? "876000h" : "none",
+  });
+  if (banError) throw new Error(banError.message);
+  revalidatePath("/team");
+}
+
+export async function removeTeammate(profileId: string) {
+  return run(() => setTeammateRemoved(profileId, true));
+}
+
+export async function restoreTeammate(profileId: string) {
+  return run(() => setTeammateRemoved(profileId, false));
 }
 
 export async function getInviteByToken(token: string) {
