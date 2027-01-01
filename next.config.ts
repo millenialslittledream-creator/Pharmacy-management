@@ -20,7 +20,17 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pdfkit"],
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      // The Print button loads the bill PDF in a hidden frame on our own page.
+      {
+        source: "/api/invoices/:invoiceId/pdf",
+        headers: [
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+        ],
+      },
+    ];
   },
 };
 

@@ -1,18 +1,38 @@
 import { NextResponse } from "next/server";
-import { getInvoiceDetail } from "@/lib/actions/billing";
+import { getCheckoutBills, getInvoiceDetail } from "@/lib/actions/billing";
+import { requireOrgId } from "@/lib/actions/require-org";
+import { combinedBillFor, generateCombinedBillPdf } from "@/lib/combined-bill-pdf";
 import { generateInvoicePdf } from "@/lib/invoice-pdf";
 
-// Download one bill (a medicine bill or an other-charges bill) as a PDF.
-// Row-level security means only signed-in members of the bill's organization
+function pdfResponse(pdf: Buffer, invoiceNo: string, inline: boolean) {
+  const fileName = `${invoiceNo}.pdf`.replace(/[^A-Za-z0-9._-]/g, "_");
+  return new NextResponse(new Uint8Array(pdf), {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${fileName}"`,
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
+
+// A bill as a PDF: one bill, or the whole checkout for combined-bill
+// organizations. `?inline` is what the Print button loads. Row-level security means only signed-in members of the bill's organization
 // can read it.
-export async function GET(_request: Request, { params }: { params: Promise<{ invoiceId: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ invoiceId: string }> }) {
   const { invoiceId } = await params;
+  const inline = new URL(request.url).searchParams.has("inline");
 
   let detail: Awaited<ReturnType<typeof getInvoiceDetail>>;
   try {
     detail = await getInvoiceDetail(invoiceId);
   } catch {
     return new NextResponse("Bill not found", { status: 404 });
+  }
+
+  const combined = combinedBillFor((await requireOrgId()).orgId);
+  if (combined) {
+    const bills = await getCheckoutBills(invoiceId);
+    return pdfResponse(await generateCombinedBillPdf(bills, combined.title), bills[0].invoice.invoice_no, inline);
   }
 
   const { invoice, items, charges } = detail;
@@ -34,12 +54,5 @@ export async function GET(_request: Request, { params }: { params: Promise<{ inv
     charges,
   );
 
-  const fileName = `${invoice.invoice_no}.pdf`.replace(/[^A-Za-z0-9._-]/g, "_");
-  return new NextResponse(new Uint8Array(pdf), {
-    headers: {
-      "Content-Type": "application/pdf",
-      "Content-Disposition": `attachment; filename="${fileName}"`,
-      "Cache-Control": "private, no-store",
-    },
-  });
+  return pdfResponse(pdf, invoice.invoice_no, inline);
 }

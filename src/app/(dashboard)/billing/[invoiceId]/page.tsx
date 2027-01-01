@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Download } from "lucide-react";
 import { getInvoiceDetail } from "@/lib/actions/billing";
 import { requireOrgId } from "@/lib/actions/require-org";
+import { combinedBillFor } from "@/lib/combined-bill-pdf";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { InvoiceCard } from "@/components/billing/invoice-card";
@@ -15,7 +16,8 @@ export default async function InvoiceDetailPage({
   params: Promise<{ invoiceId: string }>;
 }) {
   const { invoiceId } = await params;
-  const { role } = await requireOrgId();
+  const { role, orgId } = await requireOrgId();
+  const combined = combinedBillFor(orgId) !== null;
 
   let detail: Awaited<ReturnType<typeof getInvoiceDetail>>;
   try {
@@ -64,14 +66,17 @@ export default async function InvoiceDetailPage({
               Download PDF
             </a>
           </Button>
-          <PrintButton />
+          <PrintButton pdfUrl={combined ? `/api/invoices/${invoiceId}/pdf?inline` : undefined} />
         </div>
       </div>
 
       {bills.length > 0 && (
         <div className="mx-auto w-full max-w-2xl space-y-2 print:hidden">
           <p className="text-sm text-muted-foreground">
-            This checkout has {bills.length} bills — choose the one you want to view, print or download.
+            This checkout has {bills.length} bills —{" "}
+            {combined
+              ? "Print and Download put them together on one bill."
+              : "choose the one you want to view, print or download."}
           </p>
           <div role="tablist" className="grid gap-2 sm:grid-cols-2">
             {bills.map((bill) => {

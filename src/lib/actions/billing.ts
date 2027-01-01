@@ -6,6 +6,7 @@ import { requireOrgId } from "@/lib/actions/require-org";
 import { sanitizeSearchTerm } from "@/lib/search";
 import { sendWhatsAppMessage } from "@/lib/whatsapp";
 import { generateInvoicePdf } from "@/lib/invoice-pdf";
+import { combinedBillFor, generateCombinedBillPdf } from "@/lib/combined-bill-pdf";
 import type { Database } from "@/lib/supabase/types";
 import { run } from "@/lib/action-result";
 
@@ -134,6 +135,16 @@ export async function getInvoiceDetail(invoiceId: string) {
   return { invoice, items, charges, siblings, history };
 }
 
+/** The bills printed together: every live bill of the checkout, or a returned bill on its own. */
+export async function getCheckoutBills(invoiceId: string) {
+  const first = await getInvoiceDetail(invoiceId);
+  if (first.invoice.status === "returned") return [first];
+  const others = first.siblings.filter((s) => s.id !== invoiceId && s.status !== "returned");
+  const rest = await Promise.all(others.map((s) => getInvoiceDetail(s.id)));
+  // "medicine" sorts before "other", so the medicine bill leads.
+  return [first, ...rest].sort((a, b) => a.invoice.kind.localeCompare(b.invoice.kind));
+}
+
 export async function getInvoiceForEdit(invoiceId: string) {
   const { role } = await requireOrgId();
   if (role !== "ceo" && role !== "pharmacist") throw new Error("Not authorized to edit invoices");
@@ -227,22 +238,28 @@ async function notifyInvoiceByWhatsApp(orgId: string, customerId: string, invoic
     .single();
   if (!customer?.phone) return;
 
-  const first = await getInvoiceDetail(invoiceId);
-  // A checkout with medicines and other charges is two bills: send both.
-  const ids = [invoiceId, ...first.siblings.filter((s) => s.id !== invoiceId).map((s) => s.id)];
+  // Normally one PDF per bill, so a two-bill checkout sends both. A combined-bill
+  // organization sends one PDF for the whole checkout.
+  const combined = combinedBillFor(orgId);
+  const checkout = await getCheckoutBills(invoiceId);
+  const documents = combined ? [checkout] : checkout.map((bill) => [bill]);
 
-  for (const id of ids) {
-    const { invoice, items, charges } = id === invoiceId ? first : await getInvoiceDetail(id);
+  for (const bills of documents) {
+    const { invoice, items, charges } = bills[0];
     const biller = invoice.biller as unknown as { full_name: string } | null;
-    const pdfBuffer = await generateInvoicePdf(invoice, items, org, customer, biller?.full_name ?? null, charges);
+    const pdfBuffer = combined
+      ? await generateCombinedBillPdf(bills, combined.title)
+      : await generateInvoicePdf(invoice, items, org, customer, biller?.full_name ?? null, charges);
 
-    const label = invoice.kind === "other" ? "other-charges bill" : "bill";
-    const pendingAmount = invoice.grand_total - invoice.amount_paid;
+    const label = !combined && invoice.kind === "other" ? "other-charges bill" : "bill";
+    const grandTotal = bills.reduce((sum, b) => sum + b.invoice.grand_total, 0);
+    const amountPaid = bills.reduce((sum, b) => sum + b.invoice.amount_paid, 0);
+    const pendingAmount = grandTotal - amountPaid;
     const billLine = invoice.is_free
       ? `${org.name}: Your free bill ${invoice.invoice_no} is ready. Thank you!`
-      : pendingAmount > 0
-        ? `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. You paid ₹${invoice.amount_paid.toFixed(2)} — ₹${pendingAmount.toFixed(2)} pending${invoice.payment_due_at ? ` by ${new Date(invoice.payment_due_at).toLocaleDateString()}` : ""}.`
-        : `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${invoice.grand_total.toFixed(2)} is ready. Thank you for your purchase!`;
+      : pendingAmount > 0.005
+        ? `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${grandTotal.toFixed(2)} is ready. You paid ₹${amountPaid.toFixed(2)} — ₹${pendingAmount.toFixed(2)} pending${invoice.payment_due_at ? ` by ${new Date(invoice.payment_due_at).toLocaleDateString()}` : ""}.`
+        : `${org.name}: Your ${label} ${invoice.invoice_no} for ₹${grandTotal.toFixed(2)} is ready. Thank you for your purchase!`;
 
     await sendWhatsAppMessage(orgId, customer.phone, billLine, {
       buffer: pdfBuffer,

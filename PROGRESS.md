@@ -183,3 +183,13 @@
 - Full data backup taken first: `../pharrmasy-backups/2026-12-14T08-14-55/`.
 **Files changed**: billing actions/forms/list, `payment-section.tsx`, `edit-history.tsx`, team page/actions, `member-access-buttons.tsx`, `invoice-card.tsx`, `invoice-pdf.ts`, `supabase/middleware.ts`, `api/auth/removed/route.ts`
 **Next steps**: `edit_checkout`, `edit_invoice`, `edit_other_invoice` are no longer called by the app and can be dropped later. Three Harihara bills showing more received than their total are left as they are (client decision).
+
+## 2027-01-01 - Combined printable bill for Harihara Medicals
+**Status**: Completed — user approved the layout; pushed to main
+**What was done**:
+- One A4 bill per checkout (medicines + other charges), matching the client's sample PDF. Used by Download PDF, Print / Ctrl+P and the WhatsApp attachment.
+- Only for organisations listed in `COMBINED_BILL_ORGS` (`src/lib/combined-bill-pdf.ts`): Harihara only. Everyone else is unchanged. (To test locally, add the test org id temporarily.)
+- Times on the new bill are India time. The on-screen bill still shows server (UTC) time on Vercel.
+- The bill PDF route alone allows same-origin framing (Print loads it in a hidden frame).
+**Files changed**: `combined-bill-pdf.ts` (new), `lib/actions/billing.ts` (`getCheckoutBills`, WhatsApp), `api/invoices/[invoiceId]/pdf/route.ts`, `billing/[invoiceId]/page.tsx`, `print-button.tsx`, `next.config.ts`
+**Next steps**: Client confirms the print dialog. Open: Next 16.4.3 moderate advisories (upgrade not yet approved); on-screen times are UTC on Vercel.
